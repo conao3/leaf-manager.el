@@ -30,7 +30,7 @@
 
 * Usage
 
-Run ~M-x leaf-manager~ and enter the package names you want to configure. When you're finished adding packages, type ~nil~ to complete the selection.
+Run ~M-x leaf-manager~ and enter the package names you want to configure. Submit an empty name or type ~nil~ to complete the selection.
 
 A dedicated buffer opens where you can edit the leaf blocks. The buffer provides these keybindings:
 
@@ -84,9 +84,9 @@ Contributions are welcome. Please feel free to submit issues and pull requests o
    export PATH="$HOME/.cask/bin:$PATH"
    #+end_src
 
-2. Run the test suite:
+2. Compile the package, run the linters, and run the test suite:
    #+begin_src shell
-   make test
+   make build lint test
    #+end_src
 
 * License

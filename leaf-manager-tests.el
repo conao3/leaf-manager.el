@@ -62,18 +62,88 @@ Example:
 (cort-deftest leaf-manager/reject-incomplete-edit
   '((:eq
      (let ((leaf-manager--contents (make-hash-table :test 'eq))
+           (leaf-manager-buffer nil)
            (write-called nil))
        (with-temp-buffer
          (leaf-manager-edit-mode)
-         (insert "(leaf leaf-manager)\n(")
+         (setq leaf-manager-buffer (current-buffer)
+               leaf-manager--edit-contents leaf-manager--contents)
+         (insert "(leaf leaf-manager\n(")
          (cl-letf (((symbol-function 'leaf-manager-write-contents)
                     (lambda () (setq write-called t) nil)))
            (condition-case nil
                (leaf-manager-edit-commit)
-             (end-of-file
+             (user-error
               (and (not write-called)
                    (hash-table-p leaf-manager--contents)))))))
      t)))
+
+(defmacro leaf-manager-test--with-init (text &rest body)
+  "Run BODY with a temporary init file containing TEXT."
+  (declare (indent 1))
+  `(let ((leaf-manager-file (make-temp-file "leaf-manager"))
+         (leaf-manager--contents nil)
+         (leaf-manager-buffer nil))
+     (unwind-protect
+         (progn
+           (with-temp-file leaf-manager-file (insert ,text))
+           ,@body)
+       (when (buffer-live-p leaf-manager-buffer)
+         (kill-buffer leaf-manager-buffer))
+       (delete-file leaf-manager-file))))
+
+(cort-deftest leaf-manager/round-trip-empty-config
+  '((:equal
+     (leaf-manager-test--with-init
+         "(provide 'additional-feature)\n(leaf leaf-manager :config nil)\n(leaf *leaf-manager-footer :config (message \"footer\"))\n"
+       (leaf-manager-load-contents)
+       (leaf-manager-write-contents t)
+       (leaf-manager-load-contents)
+       (list (alist-get 'body (gethash 'emacs leaf-manager--contents))
+             (alist-get 'body (gethash '*leaf-manager-footer leaf-manager--contents))
+             (alist-get 'body (gethash 'leaf-manager leaf-manager--contents))))
+     '(((provide 'additional-feature)) (:config (message "footer")) nil))))
+
+(cort-deftest leaf-manager/edit-save-and-discard
+  '((:equal
+     (leaf-manager-test--with-init
+         "(leaf leaf-manager :config (leaf example :config (setq fill-column 72)) (leaf other))\n"
+       (save-window-excursion
+         (leaf-manager-load-contents)
+         (leaf-manager '(example))
+         (with-current-buffer leaf-manager-buffer
+           (let ((initial-point (point)))
+             (erase-buffer)
+             (insert "(leaf leaf-manager :config (leaf example :config (setq fill-column 96)))")
+             (cl-letf (((symbol-function 'yes-or-no-p) (lambda (_) nil)))
+               (leaf-manager-edit-commit))
+             (let ((before (alist-get 'body (gethash 'example leaf-manager--contents))))
+               (cl-letf (((symbol-function 'yes-or-no-p) (lambda (_) t)))
+                 (leaf-manager-edit-commit))
+               (leaf-manager-load-contents)
+               (list initial-point before
+                     (alist-get 'body (gethash 'example leaf-manager--contents))
+                     (and (gethash 'other leaf-manager--contents) t)
+                     (buffer-live-p leaf-manager-buffer)))))))
+     '(1 (:config (setq fill-column 72)) (:config (setq fill-column 96)) t nil))))
+
+(cort-deftest leaf-manager/reject-stale-edit
+  '((:equal
+     (leaf-manager-test--with-init "(leaf leaf-manager)"
+       (save-window-excursion
+         (leaf-manager nil)
+         (with-current-buffer leaf-manager-buffer
+           (with-temp-file leaf-manager-file (insert "(message \"External change\")"))
+           (set-file-times leaf-manager-file (time-subtract (current-time) 10))
+           (list (cl-letf (((symbol-function 'yes-or-no-p) (lambda (_) t)))
+                   (condition-case err
+                       (leaf-manager-edit-commit)
+                     (user-error (cadr err))))
+                 (alist-get 'body (gethash 'emacs (leaf-manager--read-contents)))
+                 (buffer-live-p leaf-manager-buffer)))))
+     (list "Init file changed on disk; reopen the edit buffer to reload it"
+           '((message "External change"))
+           t))))
 
 
 ;; (provide 'leaf-manager-test)

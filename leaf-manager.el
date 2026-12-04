@@ -1,10 +1,10 @@
-;;; leaf-manager.el --- Configuration manager for leaf based init.el  -*- lexical-binding: t; -*-
+;;; leaf-manager.el --- Edit leaf blocks in your init file  -*- lexical-binding: t; -*-
 
 ;; Copyright (C) 2020  Naoya Yamashita
 
 ;; Author: Naoya Yamashita <conao3@gmail.com>
 ;; Version: 1.0.5
-;; Keywords: convenience leaf
+;; Keywords: convenience
 ;; Package-Requires: ((emacs "26.1") (leaf "4.1") (leaf-convert "1.0") (ppp "2.1"))
 ;; URL: https://github.com/conao3/leaf-manager.el
 
@@ -23,11 +23,12 @@
 
 ;;; Commentary:
 
-;; Configuration manager for leaf based init.el
+;; Run M-x leaf-manager to select and edit leaf blocks in your init file.
 
 
 ;;; Code:
 
+(require 'cl-lib)
 (require 'package)
 (require 'format-spec)
 (require 'subr-x)
@@ -36,7 +37,7 @@
 (require 'ppp)
 
 (defgroup leaf-manager nil
-  "Configuration manager for leaf based init.el"
+  "Edit leaf blocks in your init file."
   :prefix "leaf-manager-"
   :group 'tools
   :link '(url-link :tag "Github" "https://github.com/conao3/leaf-manager.el"))
@@ -47,7 +48,7 @@
   :type 'boolean)
 
 (defcustom leaf-manager-file (locate-user-emacs-file "init.el")
-  "Manage target user init.el file path."
+  "Path to the init file managed by Leaf Manager."
   :group 'leaf-manager
   :type 'string)
 
@@ -86,7 +87,7 @@ The following %-sequences are supported:
 
 Must:
   `%l' The sexps are not leaf-manager managed.
-       They are expanded in (prog1 'Emacs ...).
+       They are expanded in a `prog1' form.
   `%L' The sexps are leaf-manager managed.
        They are expanded in (leaf leaf-manager ...)
   `%F' The footer sexps are leaf-manager managed.
@@ -140,7 +141,7 @@ Optional:
 When the value is a string it is used directly.
 Nil means dynamic year value when output."
   :group 'leaf-manager
-  :type '(choice string nil))
+  :type '(choice string (const nil)))
 
 (defcustom leaf-manager-template-copyright-name user-full-name
   "The Copyright name used in `leaf-manager-template'."
@@ -182,7 +183,7 @@ Nil means dynamic year value when output."
   :type 'string)
 
 (defcustom leaf-manager-edit-header-template
-  ";;; leaf-manager
+  ";;; leaf-manager -*- lexical-binding: t; -*-
 ;; Packages %a
 
 ;; Load/Save file: %f
@@ -219,7 +220,11 @@ Value is alist
 (defvar leaf-manager-buffer nil
   "The buffer using `leaf-manager'.")
 
-(defvar leaf-manager-edit-mode)
+(defvar-local leaf-manager--edit-contents nil
+  "Parsed contents from when the active edit began.")
+
+(defvar-local leaf-manager--edit-file-time nil
+  "Modification time of the init file when the active edit began.")
 
 
 ;;; Hash table function
@@ -242,8 +247,7 @@ Value is alist
 ;;; Function
 
 (defun leaf-manager--contents-1 (table body)
-  "Internal function for `leaf-manager--contents'.
-Process leaf-manager BODY arguments into TABLE."
+  "Store the normalized leaf-manager BODY in TABLE."
   (let (sexps)
     (cl-loop for (key val) on body by #'cddr
              do
@@ -258,13 +262,23 @@ Process leaf-manager BODY arguments into TABLE."
                     (when (gethash pkg table)
                       (error "Duplicate leaf block.  package: %s" pkg))
                     (setf (alist-get 'body (gethash pkg table)) body*))
+                   ('nil nil)
                    (_
-                    (error "Leaf-manager :config includes unknown sexp.  sexp: %s" e))))))
+                    (user-error "Unexpected form in leaf-manager :config: %S" e))))))
     (setf (alist-get 'body (gethash 'leaf-manager table)) (nreverse sexps)))
   table)
 
-(defun leaf-manager--contents ()
-  "Read `leaf-manager-file' and put values into `leaf-manager--contents'."
+(defun leaf-manager--read-form ()
+  "Read one Lisp form at point or report its starting line."
+  (let ((line (line-number-at-pos)))
+    (condition-case err
+        (read (current-buffer))
+      ((end-of-file invalid-read-syntax)
+       (user-error "Cannot read Lisp at line %d: %s"
+                   line (error-message-string err))))))
+
+(defun leaf-manager--read-contents ()
+  "Return the parsed contents of `leaf-manager-file'."
   (let ((table (make-hash-table :test 'eq))
         sexps)
     (with-temp-buffer
@@ -272,19 +286,27 @@ Process leaf-manager BODY arguments into TABLE."
       (goto-char (point-min))
       (set-syntax-table emacs-lisp-mode-syntax-table)
       (while (progn (forward-comment (point-max)) (not (eobp)))
-        (pcase (read (current-buffer))
+        (pcase (leaf-manager--read-form)
           (`(leaf leaf-manager . ,body)
            (setq table (leaf-manager--contents-1 table (leaf-normalize-plist body))))
           (`(prog1 'emacs . ,body)
            (dolist (e body)
              (push e sexps)))
-          (`(provide . ,_)
-           (ignore))
+          (`(leaf *leaf-manager-footer . ,body)
+           (when (gethash '*leaf-manager-footer table)
+             (user-error "Duplicate leaf block: *leaf-manager-footer"))
+           (puthash '*leaf-manager-footer (list (cons 'body body)) table))
+          ((and `(provide ',feature)
+                (guard (eq feature (intern leaf-manager-template-feature-name))))
+           nil)
           (elm
            (push elm sexps)))))
     (setf (alist-get 'body (gethash 'emacs table)) (nreverse sexps))
-    (setq leaf-manager--contents table))
-  leaf-manager--contents)
+    table))
+
+(defun leaf-manager--contents ()
+  "Read `leaf-manager-file' into the contents cache."
+  (setq leaf-manager--contents (leaf-manager--read-contents)))
 
 (defun leaf-manager--create-contents-string ()
   "Create string from `leaf-manager--contents'."
@@ -292,7 +314,7 @@ Process leaf-manager BODY arguments into TABLE."
         (ppp-escape-newlines nil))
     (let* ((l-body  (alist-get 'body (gethash 'emacs leaf-manager--contents)))
            (lm-body (alist-get 'body (gethash 'leaf-manager leaf-manager--contents)))
-           (lmf-body (alist-get 'body (gethash '*leaf-manager-footer leaf-manager--contents)))
+           (footer (gethash '*leaf-manager-footer leaf-manager--contents))
            (L-body  (thread-last leaf-manager--contents
                       (leaf-manager--hash-keys)
                       (funcall (lambda (seq)
@@ -304,14 +326,14 @@ Process leaf-manager BODY arguments into TABLE."
            (l (ppp-sexp-to-string
                `(prog1 'emacs ,@l-body)))
            (L (ppp-sexp-to-string
-               `(leaf leaf-manager ,@lm-body :config ,@(or L-body '(nil)))))
+               `(leaf leaf-manager ,@lm-body ,@(when L-body (cons :config L-body)))))
            (F (ppp-sexp-to-string
-               `(leaf *leaf-manager-footer ,@lmf-body))))
+               `(leaf *leaf-manager-footer ,@(alist-get 'body footer)))))
       (format-spec
        leaf-manager-template
        `((?l . ,l)
          (?L . ,L)
-         (?F . ,(if lmf-body F ""))
+         (?F . ,(if footer F ""))
          (?f . ,leaf-manager-template-feature-name)
          (?s . ,leaf-manager-template-summary)
          (?S . ,leaf-manager-template-commentary)
@@ -334,7 +356,7 @@ Now expect ARG has pkgs, existpkgs, noexistpkgs value."
      `((?a . ,(mapconcat #'symbol-name .pkgs ", "))
        (?p . ,(mapconcat #'symbol-name .existpkgs ", "))
        (?P . ,(mapconcat #'symbol-name .noexistpkgs ", "))
-       (?f . ,leaf-manager-file)))))
+       (?f . ,(abbreviate-file-name leaf-manager-file))))))
 
 (defun leaf-manager--set-header-line-format (string)
   "Set the header-line using STRING.
@@ -382,130 +404,145 @@ see `magit--add-face-text-property'."
   "Load `leaf-manager-file' to `leaf-manager--contents'.
 See also `leaf-manager--contents'."
   (interactive)
-  (apply #'leaf-manager--contents)
+  (leaf-manager--contents)
   (when (called-interactively-p 'interactive)
     (message "leaf-manager: done!")))
 
 (defun leaf-manager-write-contents (&optional force)
   "Write `leaf-manager--contents' to `leaf-manager-file'.
-If FORCE is non-nil, write file if file exist."
-  (interactive)
+With FORCE, overwrite an existing file without confirmation."
+  (interactive "P")
   (unless leaf-manager--contents
-    (user-error "Manager haven't loaded init.el yet"))
+    (user-error "Load the init file with leaf-manager-load-contents first"))
   (unless (file-writable-p leaf-manager-file)
     (user-error "File (%s) cannot be written" leaf-manager-file))
-  (when (and leaf-manager--contents
-             (file-writable-p leaf-manager-file)
-             (or (not (file-exists-p leaf-manager-file))
-                 force
-                 (yes-or-no-p (format "File exists (%s), overwrite? " leaf-manager-file))))
+  (when (or force
+            (not (file-exists-p leaf-manager-file))
+            (yes-or-no-p (format "Overwrite %s? " (abbreviate-file-name leaf-manager-file))))
+    (when (and (eq (current-buffer) leaf-manager-buffer)
+               (not (equal leaf-manager--edit-file-time
+                           (file-attribute-modification-time
+                            (file-attributes leaf-manager-file)))))
+      (user-error "Init file changed on disk; reopen the edit buffer to reload it"))
     (prog1 t
       (with-temp-file leaf-manager-file
         (insert (leaf-manager--create-contents-string))))))
 
+(defun leaf-manager--read-packages (contents)
+  "Prompt for package names, including those in CONTENTS."
+  (unless package--initialized
+    (package-initialize t))
+  (unless package-archive-contents
+    (package-refresh-contents))
+  (let ((candidates
+         (delete-dups
+          (append
+           (mapcar (lambda (entry) (symbol-name (car entry))) package-archive-contents)
+           (mapcar #'symbol-name (leaf-manager--hash-keys contents))
+           (cl-remove-if (lambda (name) (string-suffix-p "/" name))
+                         (locate-file-completion-table load-path (get-load-suffixes) "" nil t))
+           '("nil"))))
+        name packages)
+    (while (not (member (setq name (completing-read "Package name (empty or nil to finish): "
+                                                   candidates))
+                        '("" "nil")))
+      (push (intern name) packages))
+    (nreverse packages)))
+
+(defun leaf-manager--package-form (pkg contents)
+  "Return the leaf form for PKG from CONTENTS or generate one."
+  (let ((entry (gethash pkg contents)))
+    (if entry
+        `(leaf ,pkg ,@(alist-get 'body entry))
+      (with-temp-buffer
+        (emacs-lisp-mode)
+        (leaf-convert-insert-template pkg)
+        (goto-char (point-min))
+        (read (current-buffer))))))
+
 ;;;###autoload
 (defun leaf-manager (pkgs)
-  "Configuration manager for leaf based init.el.
-Pop configure edit window for PKGS."
-  (interactive
-   ;; see `package-install'
-   (progn
-     ;; Initialize the package system to get the list of package
-     ;; symbols for completion.
-     (unless package--initialized
-       (package-initialize t))
-     (unless package-archive-contents
-       (package-refresh-contents))
-     (leaf-manager--contents)
-     (list (let ((allpkg (thread-last
-                             (append
-                              '(nil)     ; final element
-                              (mapcar (lambda (elm) (symbol-name (car elm))) package-archive-contents)
-                              (mapcar #'symbol-name (leaf-manager--hash-keys leaf-manager--contents))
-                              ;; see `load-library'
-                              (locate-file-completion-table load-path (get-load-suffixes) "" nil t))
-                           (mapcar (lambda (elm) (if (string-suffix-p "/" elm) nil elm)))
-                           (delete-dups)))
-                 elm lst)
-             (while (setq elm (intern (completing-read "Package name (to finish, input `nil'): " allpkg)))
-               (push elm lst))
-             lst))))
-  (when (or (or (not leaf-manager-buffer)
-                (not (buffer-live-p leaf-manager-buffer)))
-            (progn
+  "Open an edit buffer for the leaf blocks named by PKGS."
+  (interactive (list nil))
+  (let ((editing (buffer-live-p leaf-manager-buffer))
+        (file (expand-file-name leaf-manager-file)))
+    (when (or (not editing)
+              (progn
+                (pop-to-buffer leaf-manager-buffer)
+                (yes-or-no-p "Discard the current edit? ")))
+      (let* ((file-time (file-attribute-modification-time (file-attributes file)))
+             (contents (let ((leaf-manager-file file))
+                         (leaf-manager--read-contents)))
+             (pkgs (delete-dups (if (called-interactively-p 'interactive)
+                                    (leaf-manager--read-packages contents)
+                                  (copy-sequence pkgs))))
+             (existpkgs (cl-remove-if-not (lambda (pkg) (gethash pkg contents)) pkgs))
+             (noexistpkgs (cl-remove-if (lambda (pkg) (gethash pkg contents)) pkgs))
+             (form `(leaf leaf-manager
+                      ,@(alist-get 'body (gethash 'leaf-manager contents))
+                      ,@(when pkgs
+                          (cons :config (mapcar (lambda (pkg)
+                                                  (leaf-manager--package-form pkg contents))
+                                                pkgs)))))
+             (text (ppp-sexp-to-string form)))
+        (with-current-buffer (get-buffer-create "*leaf-manager*")
+          (erase-buffer)
+          (leaf-manager-edit-mode)
+          (setq-local leaf-manager-file file)
+          (setq-local leaf-manager--edit-contents contents)
+          (setq-local leaf-manager--edit-file-time file-time)
+          (insert (leaf-manager--create-edit-buffer-header `((pkgs . ,pkgs)
+                                                             (existpkgs . ,existpkgs)
+                                                             (noexistpkgs . ,noexistpkgs)))
+                  "\n" text)
+          (goto-char (point-min))
+          (set-buffer-modified-p nil)
+          (setq leaf-manager-buffer (current-buffer))))
+      (if (and leaf-manager-recursive-edit (not editing))
+          (save-window-excursion
+            (save-excursion
               (pop-to-buffer leaf-manager-buffer)
-              (yes-or-no-p "Now editing, discard? ")))
-    (with-current-buffer (get-buffer-create "*leaf-manager*")
-      (let* ((pkgs* (delete-dups (nreverse pkgs)))
-             (standard-output (current-buffer))
-             (existpkgs   (cl-remove-if-not (lambda (elm) (gethash elm leaf-manager--contents)) pkgs*))
-             (noexistpkgs (cl-remove-if (lambda (elm) (gethash elm leaf-manager--contents)) pkgs*)))
-        (erase-buffer)
-        (insert
-         (leaf-manager--create-edit-buffer-header `((pkgs . ,pkgs*)
-                                                    (existpkgs . ,existpkgs)
-                                                    (noexistpkgs . ,noexistpkgs)))
-         "\n")
-        (ppp-sexp
-         `(leaf leaf-manager
-            ,@(alist-get 'body (gethash 'leaf-manager leaf-manager--contents))
-            :config
-            ,@(mapcar (lambda (elm)
-                        `(leaf ,elm
-                           ,@(if (memq elm existpkgs)
-                                 (alist-get 'body (gethash elm leaf-manager--contents))
-                               (cddr
-                                (read
-                                 (with-temp-buffer
-                                   (leaf-convert-insert-template elm)
-                                   (buffer-string)))))))
-                      pkgs*)))
-        (setq leaf-manager-buffer (current-buffer))
-        (leaf-manager-edit-mode)))
-    (if leaf-manager-recursive-edit
-        (save-window-excursion
-          (save-excursion
-            (pop-to-buffer leaf-manager-buffer)
-            (recursive-edit)))
-      (pop-to-buffer leaf-manager-buffer))))
+              (recursive-edit)))
+        (pop-to-buffer leaf-manager-buffer)))))
 
 
 ;;; Major-mode
 
 (defun leaf-manager-edit-commit ()
-  "Commit `leaf-manager-buffer' change to `leaf-manager-file'.
-see `leaf-manager--contents'."
+  "Save the edited leaf blocks and close the edit buffer on success."
   (interactive)
-  (unless (derived-mode-p 'leaf-manager-edit-mode)
-    (user-error "It doesn't make sense to invoke this except in `leaf-manager-buffer'"))
+  (unless (and (eq (current-buffer) leaf-manager-buffer) leaf-manager--edit-contents)
+    (user-error "Run this command in the active leaf-manager edit buffer"))
   (goto-char (point-min))
-  (let ((table (make-hash-table :test 'eq))   ; see `leaf-manager--contents'
-        elm)
-    (while (progn (forward-comment (point-max)) (not (eobp)))
-      (setq elm (read (current-buffer)))
-      (pcase elm
-        (`(leaf leaf-manager . ,body)
-         (setq table (leaf-manager--contents-1 table (leaf-normalize-plist body))))
-        (_
-         (user-error "Unknown sexp exists.  sexp: %s" elm))))
-    (dolist (elm (leaf-manager--hash-keys table))
-      (setf (alist-get 'body (gethash elm leaf-manager--contents))
-            (alist-get 'body (gethash elm table)))))
-  (when (leaf-manager-write-contents)
-    (leaf-manager-edit-discard 'force)            ; kill buffer
-    (message "Save done! %s" leaf-manager-file)))
+  (forward-comment (point-max))
+  (let ((contents (copy-hash-table leaf-manager--edit-contents)))
+    (pcase (leaf-manager--read-form)
+      (`(leaf leaf-manager . ,body)
+       (let ((edits (leaf-manager--contents-1 (make-hash-table :test 'eq)
+                                              (leaf-normalize-plist body))))
+         (maphash (lambda (pkg entry) (puthash pkg entry contents)) edits)))
+      (form (user-error "Expected a leaf-manager block, got %S" form)))
+    (forward-comment (point-max))
+    (unless (eobp)
+      (user-error "Unexpected form after the leaf-manager block at line %d"
+                  (line-number-at-pos)))
+    (when (let ((leaf-manager--contents contents))
+            (leaf-manager-write-contents))
+      (setq leaf-manager--contents contents)
+      (message "Saved %s" (abbreviate-file-name leaf-manager-file))
+      (leaf-manager-edit-discard 'force))))
 
 (defun leaf-manager-edit-discard (&optional force)
-  "Discard `leaf-manager-buffer' change.
-If FORCE is non-nil, discard change with no confirm."
+  "Close the active edit buffer, discarding changes.
+With FORCE, skip confirmation."
   (interactive)
-  (unless (derived-mode-p 'leaf-manager-edit-mode)
-    (user-error "It doesn't make sense to invoke this except in `leaf-manager-buffer'"))
-  (when (or force
-            (yes-or-no-p "Discard changes? "))
-    (kill-buffer leaf-manager-buffer)
-    (when leaf-manager-recursive-edit
-      (exit-recursive-edit))))
+  (unless (eq (current-buffer) leaf-manager-buffer)
+    (user-error "Run this command in the active leaf-manager edit buffer"))
+  (when (or force (yes-or-no-p "Discard changes? "))
+    (when (kill-buffer leaf-manager-buffer)
+      (setq leaf-manager-buffer nil)
+      (when leaf-manager-recursive-edit
+        (exit-recursive-edit)))))
 
 (defvar leaf-manager-edit-mode-map
   (let ((map (make-sparse-keymap)))
