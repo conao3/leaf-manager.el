@@ -296,9 +296,9 @@ Value is alist
            (when (gethash '*leaf-manager-footer table)
              (user-error "Duplicate leaf block: *leaf-manager-footer"))
            (puthash '*leaf-manager-footer (list (cons 'body body)) table))
-          ((and `(provide ',feature)
-                (guard (eq feature (intern leaf-manager-template-feature-name))))
-           nil)
+          (`(provide ',feature)
+           (unless (eq feature (intern leaf-manager-template-feature-name))
+             (push `(provide ',feature) sexps)))
           (elm
            (push elm sexps)))))
     (setf (alist-get 'body (gethash 'emacs table)) (nreverse sexps))
