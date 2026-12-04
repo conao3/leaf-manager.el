@@ -53,7 +53,10 @@ help:
 build: $(ELS:%.el=%.elc)
 
 lint: build
-	cask exec $(EMACS) -Q --batch -l package-lint --eval '(setq package-lint-batch-fail-on-warnings t)' -f package-lint-batch-and-exit $(ELS)
+	lint_package_dir=$$(cask package-directory) && \
+	  LEAF_MANAGER_LINT_PACKAGE_DIR="$$lint_package_dir" cask exec $(EMACS) -Q --batch -l package-lint \
+	    --eval '(setq package-user-dir (getenv "LEAF_MANAGER_LINT_PACKAGE_DIR") package-lint-batch-fail-on-warnings t)' \
+	    -f package-lint-batch-and-exit $(ELS)
 	cask exec $(EMACS) -Q --batch -l checkdoc --eval \
 	  '(progn (checkdoc-file "$(ELS)") (when (get-buffer "*Warnings*") (kill-emacs 1)))'
 
