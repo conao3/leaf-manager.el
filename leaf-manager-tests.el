@@ -145,6 +145,191 @@ Example:
            '((message "External change"))
            t))))
 
+(defun leaf-manager-test--file-text ()
+  "Return the text of the current test init file."
+  (with-temp-buffer
+    (insert-file-contents leaf-manager-file)
+    (buffer-string)))
+
+(cort-deftest leaf-manager/round-trip-golden
+  '((:equal
+     (leaf-manager-test--with-init
+         (concat ";; A source comment.\n"
+                 "(setq example t)\n"
+                 "(prog1 'emacs nil (message \"startup\"))\n"
+                 "(provide 'extra)\n"
+                 "(leaf leaf-manager :disabled nil :config\n"
+                 "  (leaf zeta :config (setq fill-column 90))\n"
+                 "  (leaf alpha))\n"
+                 "(leaf *leaf-manager-footer)\n"
+                 "(provide 'init)\n")
+       (let ((leaf-manager-template "%l\n\n%L\n\n%F\n\n(provide '%f)\n")
+             (leaf-manager-template-feature-name "init"))
+         (leaf-manager-load-contents)
+         (leaf-manager-write-contents t)
+         (let ((first (leaf-manager-test--file-text)))
+           (leaf-manager-load-contents)
+           (leaf-manager-write-contents t)
+           (list first (equal first (leaf-manager-test--file-text))))))
+     (list (concat "(prog1 'emacs\n"
+                   "  (setq example t)\n"
+                   "  nil\n"
+                   "  (message \"startup\")\n"
+                   "  (provide 'extra))\n\n"
+                   "(leaf leaf-manager\n"
+                   "  :disabled nil\n"
+                   "  :config\n"
+                   "  (leaf alpha)\n\n"
+                   "  (leaf zeta\n"
+                   "    :config\n"
+                   "    (setq fill-column 90)))\n\n"
+                   "(leaf *leaf-manager-footer)\n\n"
+                   "(provide 'init)\n")
+           t))))
+
+(cort-deftest leaf-manager/empty-init
+  '((:equal
+     (mapcar (lambda (input)
+               (leaf-manager-test--with-init input
+                 (let ((leaf-manager-template "%l\n%L\n%F\n"))
+                   (when (leaf-manager-validate)
+                     (leaf-manager-load-contents)
+                     (leaf-manager-write-contents t)
+                     (leaf-manager-test--file-text)))))
+             '("" "\n  ; only a comment" "(leaf leaf-manager :config nil)"))
+     (make-list 3 "(prog1 'emacs)\n(leaf leaf-manager)\n\n"))))
+
+(cort-deftest leaf-manager/validate-file-no-evaluation
+  '((:equal
+     (leaf-manager-test--with-init "(error \"This form must not be evaluated\")"
+       (let ((original-cache leaf-manager--contents))
+         (list (leaf-manager-validate)
+               (eq original-cache leaf-manager--contents)
+               (leaf-manager-test--file-text))))
+     '(t t "(error \"This form must not be evaluated\")"))))
+
+(cort-deftest leaf-manager/reject-malformed-init
+  '((:equal
+     (mapcar
+      (lambda (suffix)
+        (let ((input (concat "(setq first t)\n\n  " suffix)))
+          (leaf-manager-test--with-init input
+            (let* ((sentinel (make-hash-table :test 'eq))
+                   (leaf-manager--contents sentinel)
+                   (read-error
+                    (condition-case err
+                        (leaf-manager-load-contents)
+                      (user-error (cadr err))))
+                   (write-error
+                    (condition-case err
+                        (leaf-manager-write-contents t)
+                      (user-error (cadr err)))))
+              (list (and (string-match-p "line 3, column 3" read-error) t)
+                    (equal read-error write-error)
+                    (eq sentinel leaf-manager--contents)
+                    (equal input (leaf-manager-test--file-text)))))))
+      '("(" ")" "\"unterminated" "#<unreadable"))
+     (make-list 4 '(t t t t)))))
+
+(cort-deftest leaf-manager/reject-ambiguous-managed-forms
+  '((:equal
+     (mapcar
+      (lambda (input)
+        (leaf-manager-test--with-init input
+          (condition-case err
+              (leaf-manager-validate)
+            (user-error (and (string-match-p "Invalid init form at line" (cadr err)) t)))))
+      '("(leaf leaf-manager) (leaf leaf-manager)"
+        "(leaf leaf-manager (message \"stray\"))"
+        "(leaf leaf-manager :config (leaf emacs))"
+        "(leaf leaf-manager :config (leaf *leaf-manager-footer))"
+        "(leaf leaf-manager :config (leaf leaf-manager))"
+        "(leaf leaf-manager :config (leaf foo) (leaf foo))"
+        "(leaf leaf-manager :config (leaf foo . t))"
+        "(leaf leaf-manager :config (message \"not a leaf block\"))"
+        "(leaf *leaf-manager-footer) (leaf *leaf-manager-footer)"))
+     (make-list 9 t))))
+
+(cort-deftest leaf-manager/refuse-lossy-template
+  '((:equal
+     (let ((input "(setq before t)\n(leaf leaf-manager :config (leaf keep-me))\n"))
+       (leaf-manager-test--with-init input
+         (leaf-manager-load-contents)
+         (let ((leaf-manager-template "%L\n"))
+           (list (condition-case err
+                     (leaf-manager-write-contents t)
+                   (user-error (cadr err)))
+                 (equal input (leaf-manager-test--file-text))))))
+     '("Generated init file changed or omitted forms for emacs" t))))
+
+(cort-deftest leaf-manager/validate-edit-no-write
+  '((:equal
+     (let ((input "(leaf leaf-manager :config (leaf example))"))
+       (leaf-manager-test--with-init input
+         (save-window-excursion
+           (leaf-manager '(example))
+           (with-current-buffer leaf-manager-buffer
+             (let ((valid (leaf-manager-validate)))
+               (erase-buffer)
+               (insert ";; nothing here\n")
+               (let ((empty-message
+                      (condition-case err
+                          (leaf-manager-validate)
+                        (user-error (cadr err)))))
+                 (erase-buffer)
+                 (insert "(leaf leaf-manager)\n  (")
+                 (list valid
+                       empty-message
+                       (condition-case err
+                           (leaf-manager-edit-commit)
+                         (user-error (cadr err)))
+                       (equal input (leaf-manager-test--file-text))
+                       (buffer-live-p leaf-manager-buffer))))))))
+     '(t "The edit buffer is empty; expected a leaf-manager block"
+         "Unexpected text after the leaf-manager block at line 2" t t))))
+
+(cort-deftest leaf-manager/template-compatibility
+  '((:equal
+     (let ((contents (make-hash-table :test 'eq)))
+       (cl-letf (((symbol-function 'leaf-convert-insert-template)
+                  (lambda (_) (signal 'void-function '(package--prepare-dependencies)))))
+         (leaf-manager--package-form 'example contents)))
+     '(leaf example))
+    (:equal
+     (let ((contents (make-hash-table :test 'eq)))
+       (cl-letf (((symbol-function 'leaf-convert-insert-template)
+                  (lambda (_) (signal 'void-function '(another-function)))))
+         (condition-case err
+             (leaf-manager--package-form 'example contents)
+           (void-function (cadr err)))))
+     'another-function)))
+
+(cort-deftest leaf-manager/complete-without-refreshing
+  '((:equal
+     (leaf-manager-test--with-init "(leaf leaf-manager :config (leaf existing))"
+       (let ((package--initialized t)
+             (package-archive-contents nil)
+             (package-alist '((installed)))
+             (answers '("existing" "")))
+         (cl-letf (((symbol-function 'package-read-all-archive-contents)
+                    (lambda () (setq package-archive-contents '((cached)))))
+                   ((symbol-function 'package-refresh-contents)
+                    (lambda () (error "Unexpected network refresh")))
+                   ((symbol-function 'locate-file-completion-table)
+                    (lambda (&rest _) '("local" "directory/")))
+                   ((symbol-function 'completing-read)
+                    (lambda (_prompt candidates)
+                      (unless (and (member "existing" candidates)
+                                   (member "installed" candidates)
+                                   (member "cached" candidates)
+                                   (member "local" candidates)
+                                   (not (member "emacs" candidates))
+                                   (not (member "directory/" candidates)))
+                        (error "Unexpected candidates: %S" candidates))
+                      (pop answers))))
+           (leaf-manager--read-packages (leaf-manager--read-contents)))))
+     '(existing))))
+
 
 ;; (provide 'leaf-manager-test)
 

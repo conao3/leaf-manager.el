@@ -32,13 +32,39 @@
 
 Run ~M-x leaf-manager~ and enter the package names you want to configure. Submit an empty name or type ~nil~ to complete the selection.
 
-A dedicated buffer opens where you can edit the leaf blocks. The buffer provides these keybindings:
+A dedicated buffer opens where you can edit the leaf blocks. Completion uses
+managed blocks, installed packages, libraries on your load path, and any
+package archive metadata already cached on disk. It does not refresh archives.
+If an older =leaf-convert= cannot generate a template for a built-in package on
+Emacs 30 or later, the editor starts that block with just its package name.
 
-| Key       | Action                            |
-|-----------+-----------------------------------|
-| ~C-c C-c~ | Commit changes to your init.el    |
-| ~C-c C-e~ | Evaluate the buffer               |
-| ~C-c C-k~ | Discard changes and close         |
+The buffer provides these keybindings:
+
+| Key       | Action                                 |
+|-----------+----------------------------------------|
+| ~C-c C-c~ | Commit changes to your init.el         |
+| ~C-c C-e~ | Evaluate the buffer                    |
+| ~C-c C-v~ | Validate the buffer without evaluating |
+| ~C-c C-k~ | Discard changes and close              |
+
+Run ~M-x leaf-manager-validate~ outside the edit buffer to check
+~leaf-manager-file~. It reports unreadable Lisp with a line and column, or an
+invalid manager section with its line number. Validation does not evaluate Lisp,
+save changes, or update the cache.
+
+Leaf Manager owns the *whole* init file. Back it up before the first save. A save
+regenerates the file from the template: unmanaged forms are grouped in their
+original order, managed package blocks are sorted by name, and the optional
+footer follows them. Comments and whitespace from the input are not retained.
+Use the template for commentary or other persistent header text. Within
+~(leaf leaf-manager ...)~, the ~:config~ forms must be distinct named leaf
+blocks. ~emacs~, ~leaf-manager~, and ~*leaf-manager-footer~ are section names,
+not package names in that block. Empty or comments-only init files are valid.
+
+Saving refuses unreadable input or a template that would change or omit stored
+forms. If the init file changed on disk during an edit, reopen the editor before
+committing. Removing a block from a focused edit buffer does not delete it from
+the init file.
 
 * Customization
 
