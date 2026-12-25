@@ -145,6 +145,66 @@ Example:
            '((message "External change"))
            t))))
 
+;; Bind the link name as the managed file while editing its target externally.
+(cort-deftest leaf-manager/reject-stale-symlinked-edit
+  '((:equal
+     (leaf-manager-test--with-init "(leaf leaf-manager)"
+       (let* ((target leaf-manager-file)
+              (leaf-manager-file (concat target "-link")))
+         (make-symbolic-link target leaf-manager-file)
+         (unwind-protect
+             (save-window-excursion
+               (leaf-manager nil)
+               (with-current-buffer leaf-manager-buffer
+                 (with-temp-file target (insert "(message \"External change\")"))
+                 (set-file-times target (time-subtract (current-time) 10))
+                 (list (cl-letf (((symbol-function 'yes-or-no-p) (lambda (_) t)))
+                         (condition-case err
+                             (leaf-manager-edit-commit)
+                           (user-error (cadr err))))
+                       (alist-get 'body (gethash 'emacs (leaf-manager--read-contents)))
+                       (buffer-live-p leaf-manager-buffer))))
+           (delete-file leaf-manager-file))))
+     (list "Init file changed on disk; reopen the edit buffer to reload it"
+           '((message "External change"))
+           t))))
+
+(cort-deftest leaf-manager/interactive-call-prompts
+  '((:equal
+     (leaf-manager-test--with-init
+         "(leaf leaf-manager :config (leaf example :tag \"managed\") (leaf other))"
+       (save-window-excursion
+         (let ((package--initialized t)
+               (package-archive-contents '((cached)))
+               (answers '("example" "nil")))
+           (cl-letf (((symbol-function 'completing-read)
+                      (lambda (&rest _) (pop answers))))
+             (call-interactively #'leaf-manager))
+           (with-current-buffer leaf-manager-buffer
+             (goto-char (point-min))
+             (list answers (read (current-buffer)))))))
+     '(nil (leaf leaf-manager :config (leaf example :tag "managed"))))))
+
+(cort-deftest leaf-manager/recursive-edit-entry
+  '((:equal
+     (leaf-manager-test--with-init "(leaf leaf-manager)"
+       (save-window-excursion
+         (let ((leaf-manager-recursive-edit t)
+               (entries 0))
+           (cl-letf (((symbol-function 'yes-or-no-p) (lambda (_) t))
+                     ((symbol-function 'recursive-edit)
+                      (lambda ()
+                        (setq entries (1+ entries))
+                        (when (> entries 2) (error "Unexpected nested edit"))
+                        ;; Reopening inside an active recursive edit reuses it.
+                        (leaf-manager nil)
+                        (signal 'quit nil))))
+             ;; Aborting leaves the edit buffer alive, so the next call re-enters.
+             (dotimes (_ 2)
+               (condition-case nil (leaf-manager nil) (quit nil)))
+             (list entries (buffer-live-p leaf-manager-buffer))))))
+     '(2 t))))
+
 (defun leaf-manager-test--file-text ()
   "Return the text of the current test init file."
   (with-temp-buffer

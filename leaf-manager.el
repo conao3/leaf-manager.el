@@ -220,6 +220,9 @@ Value is alist
 (defvar leaf-manager-buffer nil
   "The buffer using `leaf-manager'.")
 
+(defvar leaf-manager--in-recursive-edit nil
+  "Non-nil while `leaf-manager' is running a recursive edit.")
+
 (defvar-local leaf-manager--edit-contents nil
   "Parsed contents from when the active edit began.")
 
@@ -245,6 +248,10 @@ Value is alist
 
 
 ;;; Function
+
+(defun leaf-manager--file-time (file)
+  "Return the modification time of FILE, following symbolic links."
+  (file-attribute-modification-time (file-attributes (file-truename file))))
 
 (defconst leaf-manager--reserved-names '(nil emacs leaf-manager *leaf-manager-footer)
   "Names reserved for leaf-manager's own sections.")
@@ -478,8 +485,7 @@ With FORCE, overwrite an existing file without confirmation."
             (yes-or-no-p (format "Overwrite %s? " (abbreviate-file-name leaf-manager-file))))
     (when (and (eq (current-buffer) leaf-manager-buffer)
                (not (equal leaf-manager--edit-file-time
-                           (file-attribute-modification-time
-                            (file-attributes leaf-manager-file)))))
+                           (leaf-manager--file-time leaf-manager-file))))
       (user-error "Init file changed on disk; reopen the edit buffer to reload it"))
     ;; Check the current file even for forced writes from a previously loaded cache.
     (when (file-exists-p leaf-manager-file)
@@ -541,10 +547,10 @@ With FORCE, overwrite an existing file without confirmation."
               (progn
                 (pop-to-buffer leaf-manager-buffer)
                 (yes-or-no-p "Discard the current edit? ")))
-      (let* ((file-time (file-attribute-modification-time (file-attributes file)))
+      (let* ((file-time (leaf-manager--file-time file))
              (contents (let ((leaf-manager-file file))
                          (leaf-manager--read-contents)))
-             (pkgs (delete-dups (if (called-interactively-p 'interactive)
+             (pkgs (delete-dups (if (called-interactively-p 'any)
                                     (leaf-manager--read-packages contents)
                                   (copy-sequence pkgs))))
              (_ (dolist (pkg pkgs)
@@ -573,11 +579,12 @@ With FORCE, overwrite an existing file without confirmation."
           (goto-char (point-min))
           (set-buffer-modified-p nil)
           (setq leaf-manager-buffer (current-buffer))))
-      (if (and leaf-manager-recursive-edit (not editing))
+      (if (and leaf-manager-recursive-edit (not leaf-manager--in-recursive-edit))
           (save-window-excursion
             (save-excursion
               (pop-to-buffer leaf-manager-buffer)
-              (recursive-edit)))
+              (let ((leaf-manager--in-recursive-edit t))
+                (recursive-edit))))
         (pop-to-buffer leaf-manager-buffer)))))
 
 
