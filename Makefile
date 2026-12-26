@@ -61,7 +61,7 @@ lint: build
 	  '(progn (checkdoc-file "$(ELS)") (when (get-buffer "*Warnings*") (kill-emacs 1)))'
 
 test: build
-	cask exec $(EMACS) -Q --batch -l $(PACKAGE_NAME)-tests.el -f cort-test-run
+	cask exec $(EMACS) -Q --batch -l $(PACKAGE_NAME)-tests.el -f cort-test-run -f ert-run-tests-batch-and-exit
 
 clean:
 	rm -rf $(ELS:%.el=%.elc) .cask

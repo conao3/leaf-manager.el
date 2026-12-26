@@ -220,8 +220,8 @@ Value is alist
 (defvar leaf-manager-buffer nil
   "The buffer using `leaf-manager'.")
 
-(defvar leaf-manager--in-recursive-edit nil
-  "Non-nil while `leaf-manager' is running a recursive edit.")
+(defvar leaf-manager--recursive-edit-depth nil
+  "Depth of the recursive edit started by `leaf-manager', or nil outside it.")
 
 (defvar-local leaf-manager--edit-contents nil
   "Parsed contents from when the active edit began.")
@@ -579,11 +579,11 @@ With FORCE, overwrite an existing file without confirmation."
           (goto-char (point-min))
           (set-buffer-modified-p nil)
           (setq leaf-manager-buffer (current-buffer))))
-      (if (and leaf-manager-recursive-edit (not leaf-manager--in-recursive-edit))
+      (if (and leaf-manager-recursive-edit (not leaf-manager--recursive-edit-depth))
           (save-window-excursion
             (save-excursion
               (pop-to-buffer leaf-manager-buffer)
-              (let ((leaf-manager--in-recursive-edit t))
+              (let ((leaf-manager--recursive-edit-depth (1+ (recursion-depth))))
                 (recursive-edit))))
         (pop-to-buffer leaf-manager-buffer)))))
 
@@ -639,7 +639,7 @@ With FORCE, overwrite an existing file without confirmation."
       (leaf-manager-edit-discard 'force))))
 
 (defun leaf-manager-edit-discard (&optional force)
-  "Close the active edit buffer, discarding changes.
+  "Discard edits and close the active edit buffer.
 With FORCE, skip confirmation."
   (interactive)
   (unless (eq (current-buffer) leaf-manager-buffer)
@@ -647,7 +647,7 @@ With FORCE, skip confirmation."
   (when (or force (yes-or-no-p "Discard changes? "))
     (when (kill-buffer leaf-manager-buffer)
       (setq leaf-manager-buffer nil)
-      (when leaf-manager-recursive-edit
+      (when (eq leaf-manager--recursive-edit-depth (recursion-depth))
         (exit-recursive-edit)))))
 
 (defvar leaf-manager-edit-mode-map

@@ -26,6 +26,7 @@
 ;;; Code:
 
 (require 'cort)
+(require 'ert)
 (require 'leaf-manager)
 
 (defmacro cort-deftest-with-equal (name form)
@@ -210,6 +211,40 @@ Example:
   (with-temp-buffer
     (insert-file-contents leaf-manager-file)
     (buffer-string)))
+
+(ert-deftest leaf-manager/close-after-recursive-edit ()
+  (dolist (command '(leaf-manager-edit-commit leaf-manager-edit-discard))
+    (leaf-manager-test--with-init "(leaf leaf-manager)"
+      (let ((leaf-manager-recursive-edit t))
+        (cl-letf (((symbol-function 'recursive-edit) (lambda () (signal 'quit nil)))
+                  ((symbol-function 'yes-or-no-p) (lambda (_) t)))
+          (condition-case nil (leaf-manager nil) (quit nil))
+          (let ((edit leaf-manager-buffer))
+            (should (buffer-live-p edit))
+            (with-current-buffer edit (funcall command))
+            (should-not (buffer-live-p edit))))))))
+
+(ert-deftest leaf-manager/close-during-recursive-edit ()
+  (dolist (command '(leaf-manager-edit-commit leaf-manager-edit-discard))
+    (dolist (depth '(1 2 3))
+      (leaf-manager-test--with-init "(leaf leaf-manager)"
+        (let ((leaf-manager-recursive-edit t)
+              (current-depth 1)
+              (exits 0))
+          (cl-letf (((symbol-function 'recursion-depth) (lambda () current-depth))
+                    ((symbol-function 'yes-or-no-p) (lambda (_) t))
+                    ((symbol-function 'exit-recursive-edit)
+                     (lambda () (setq exits (1+ exits))))
+                    ((symbol-function 'recursive-edit)
+                     (lambda ()
+                       (unless (= depth 1)
+                         (setq current-depth depth)
+                         (funcall command)))))
+            (leaf-manager nil)
+            (when (= depth 1)
+              (with-current-buffer leaf-manager-buffer (funcall command)))
+            (should-not leaf-manager-buffer)
+            (should (= exits (if (= depth 2) 1 0)))))))))
 
 (cort-deftest leaf-manager/round-trip-golden
   '((:equal
