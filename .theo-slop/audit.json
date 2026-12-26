@@ -1,0 +1,62 @@
+{
+  "base": "95151158841b51f5f9a8d57cf5d272a31fb4cd43",
+  "scope": "Full review covers leaf-manager.el, leaf-manager-tests.el, Cask, Makefile and git-hooks/pre-commit. Findings are pending independent verification. No unconditional passes or fixed sleeps found. Both time-subtract calls set file timestamps without waiting. The older leaf-convert fallback has a targeted compatibility test.",
+  "findings": [
+    {
+      "id": 1,
+      "category": "bug",
+      "file": "leaf-manager.el",
+      "lines": "486-494",
+      "evidence": "An external change with the original mtime is overwritten. In a temporary init containing (setq a 1), open (leaf-manager nil), replace the file with (setq a 2), restore leaf-manager--edit-file-time with set-file-times and accept commit. Reload returns ((setq a 1)). The second read validates syntax but discards the result. Compare disk contents with the opening snapshot before saving."
+    },
+    {
+      "id": 2,
+      "category": "unused helper",
+      "file": "leaf-manager-tests.el",
+      "lines": "32-46",
+      "evidence": "cort-deftest-with-equal occurs only in its definition and docstring. All Cort cases use cort-deftest directly."
+    },
+    {
+      "id": 3,
+      "category": "dead comment",
+      "file": "leaf-manager-tests.el",
+      "lines": "429",
+      "evidence": "The commented provide for leaf-manager-test has no consumer. The Makefile loads the plural filename directly."
+    },
+    {
+      "id": 4,
+      "category": "redundant wrapper",
+      "file": "leaf-manager.el",
+      "lines": "235-247",
+      "evidence": "Only --hash-keys calls --hash-map, always projecting the key. Check nil handling and key order before considering hash-table-keys."
+    },
+    {
+      "id": 5,
+      "category": "duplicate logic",
+      "file": "leaf-manager.el",
+      "lines": "560-561",
+      "evidence": "Two opposite filters look up every selected package twice for the header. A single partition must preserve selection order in both lists."
+    },
+    {
+      "id": 6,
+      "category": "duplicate logic",
+      "file": "leaf-manager-tests.el",
+      "lines": "133-171",
+      "evidence": "Both stale edit cases repeat the external write, timestamp adjustment, confirmation and result checks. Keep both paths because the symlink case distinguishes target and link metadata."
+    },
+    {
+      "id": 7,
+      "category": "repetitive comment",
+      "file": "leaf-manager-tests.el",
+      "lines": "149",
+      "evidence": "The link binding comment restates the target and link setup immediately below it."
+    },
+    {
+      "id": 8,
+      "category": "duplicate logic",
+      "file": "leaf-manager.el",
+      "lines": "295-313, 600-601",
+      "evidence": "The caller and --read-form both compute the same starting line before reading. Only failures need that number. See 10wh.md."
+    }
+  ]
+}

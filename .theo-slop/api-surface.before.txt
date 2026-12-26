@@ -1,0 +1,31 @@
+defgroup leaf-manager
+defcustom leaf-manager-recursive-edit
+defcustom leaf-manager-file
+defcustom leaf-manager-template
+defcustom leaf-manager-template-feature-name
+defcustom leaf-manager-template-summary
+defcustom leaf-manager-template-commentary
+defcustom leaf-manager-template-copyright-from
+defcustom leaf-manager-template-copyright-to
+defcustom leaf-manager-template-copyright-name
+defcustom leaf-manager-template-author-name
+defcustom leaf-manager-template-author-email
+defcustom leaf-manager-template-license
+defcustom leaf-manager-template-local-variables
+defcustom leaf-manager-edit-header-template
+defface leaf-manager-header-line
+defvar leaf-manager-buffer
+defun leaf-manager-load-contents ()
+defun leaf-manager-write-contents (&optional force)
+defun leaf-manager (pkgs)
+defun leaf-manager-validate ()
+defun leaf-manager-edit-commit ()
+defun leaf-manager-edit-discard (&optional force)
+defvar leaf-manager-edit-mode-map
+define-derived-mode leaf-manager-edit-mode
+hook leaf-manager-edit-mode-hook
+provide leaf-manager
+C-c C-v leaf-manager-validate
+C-c C-e eval-buffer
+C-c C-c leaf-manager-edit-commit
+C-c C-k leaf-manager-edit-discard

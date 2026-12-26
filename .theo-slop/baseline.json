@@ -1,0 +1,53 @@
+{
+  "base": "95151158841b51f5f9a8d57cf5d272a31fb4cd43",
+  "environment": "Codex Cloud Debian 13 amd64, Emacs 30.1, source load without Cask, fresh processes",
+  "command": [
+    "/tmp/lm26736/emacs",
+    "--eval",
+    "(setq native-comp-enable-subr-trampolines nil native-comp-jit-compilation nil)",
+    "-l",
+    "leaf-manager-tests.el",
+    "-f",
+    "cort-test-run",
+    "-f",
+    "ert-run-tests-batch-and-exit"
+  ],
+  "wrapper": "#!/bin/bash\nd=/tmp/lm26736\nexport LD_LIBRARY_PATH=$d/usr/lib/x86_64-linux-gnu\nexport EMACSDATA=$d/usr/share/emacs/30.1/etc EMACSLOADPATH=$d/usr/share/emacs/30.1/lisp: EMACSPATH=$(echo $d/usr/libexec/emacs/30.1/*)\nexec $d/usr/bin/emacs-nox --dump-file \"$EMACSPATH\"/emacs*.pdmp -Q --batch -L . -L $d/leaf -L $d/leaf-convert -L $d/ppp -L $d/cort -L $d/ansi -L $d/leaf-keywords \"$@\"\n",
+  "dependencies": {
+    "leaf": "23eaa32a8cba7e77679d5162ae3d40fd1bf7f19f",
+    "leaf-convert": "c6fa3884f422ade6b8cd2ee9fddc0a1154c80d0b",
+    "ppp": "acaffc3e9c79c8d8b37b584c033ce7a5ca7cc9c2",
+    "leaf-keywords": "6434bab5ea44838acf8da56175c962f1527808a6",
+    "cort": "8c32160e9462d5214a5c2b9526a1b1c6bed13985",
+    "ansi": "584be727097c9e34638d8c6161560de60202fb18"
+  },
+  "wall_seconds": [
+    0.411096911,
+    0.471419246,
+    0.486587889,
+    0.585215034,
+    0.582593513,
+    0.433464403,
+    0.467356142,
+    0.472892937,
+    0.346124615,
+    0.371307037
+  ],
+  "median_seconds": 0.469387694,
+  "runs": 10,
+  "exit_codes": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+  ],
+  "cort_pass_per_run": 18,
+  "ert_pass_per_run": 2,
+  "observed_flakes": 0
+}
