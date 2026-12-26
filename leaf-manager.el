@@ -226,6 +226,9 @@ Value is alist
 (defvar-local leaf-manager--edit-contents nil
   "Parsed contents from when the active edit began.")
 
+(defvar-local leaf-manager--edit-file-text nil
+  "Init file text from when the active edit began.")
+
 (defvar-local leaf-manager--edit-file-time nil
   "Modification time of the init file when the active edit began.")
 
@@ -294,13 +297,13 @@ Value is alist
 
 (defun leaf-manager--read-form ()
   "Read one Lisp form at point or report its starting line and column."
-  (let ((line (line-number-at-pos))
+  (let ((start (point))
         (column (1+ (current-column))))
     (condition-case err
         (read (current-buffer))
       (error
        (user-error "Cannot read Lisp at line %d, column %d: %s"
-                   line column (error-message-string err))))))
+                   (line-number-at-pos start) column (error-message-string err))))))
 
 (defun leaf-manager--parse-contents ()
   "Return the managed and unmanaged forms in the current buffer."
@@ -309,7 +312,7 @@ Value is alist
     (goto-char (point-min))
     (set-syntax-table emacs-lisp-mode-syntax-table)
     (while (progn (forward-comment (point-max)) (not (eobp)))
-      (let ((line (line-number-at-pos))
+      (let ((start (point))
             (form (leaf-manager--read-form)))
         (condition-case err
             (pcase form
@@ -332,14 +335,20 @@ Value is alist
               (_ (push form sexps)))
           (user-error
            (user-error "Invalid init form at line %d: %s"
-                       line (error-message-string err))))))
+                       (line-number-at-pos start) (error-message-string err))))))
     (puthash 'emacs (list (cons 'body (nreverse sexps))) table)
     table))
 
-(defun leaf-manager--read-contents ()
-  "Return the parsed contents of `leaf-manager-file'."
+(defun leaf-manager--file-text (file)
+  "Return the text of FILE."
   (with-temp-buffer
-    (insert-file-contents leaf-manager-file)
+    (insert-file-contents file)
+    (buffer-string)))
+
+(defun leaf-manager--read-contents (&optional text)
+  "Parse TEXT or read it from `leaf-manager-file' when omitted."
+  (with-temp-buffer
+    (if text (insert text) (insert-file-contents leaf-manager-file))
     (condition-case err
         (leaf-manager--parse-contents)
       (user-error
@@ -483,13 +492,15 @@ With FORCE, overwrite an existing file without confirmation."
   (when (or force
             (not (file-exists-p leaf-manager-file))
             (yes-or-no-p (format "Overwrite %s? " (abbreviate-file-name leaf-manager-file))))
-    (when (and (eq (current-buffer) leaf-manager-buffer)
-               (not (equal leaf-manager--edit-file-time
-                           (leaf-manager--file-time leaf-manager-file))))
-      (user-error "Init file changed on disk; reopen the edit buffer to reload it"))
-    ;; Check the current file even for forced writes from a previously loaded cache.
-    (when (file-exists-p leaf-manager-file)
-      (leaf-manager--read-contents))
+    (if (eq (current-buffer) leaf-manager-buffer)
+        (unless (and (equal leaf-manager--edit-file-time
+                            (leaf-manager--file-time leaf-manager-file))
+                     (equal leaf-manager--edit-file-text
+                            (leaf-manager--file-text leaf-manager-file)))
+          (user-error "Init file changed on disk; reopen the edit buffer to reload it"))
+      ;; Validate the current file even for forced writes from a loaded cache.
+      (when (file-exists-p leaf-manager-file)
+        (leaf-manager--read-contents)))
     (let ((text (leaf-manager--checked-contents-string)))
       (with-temp-file leaf-manager-file
         (insert text)))
@@ -548,8 +559,9 @@ With FORCE, overwrite an existing file without confirmation."
                 (pop-to-buffer leaf-manager-buffer)
                 (yes-or-no-p "Discard the current edit? ")))
       (let* ((file-time (leaf-manager--file-time file))
+             (file-text (leaf-manager--file-text file))
              (contents (let ((leaf-manager-file file))
-                         (leaf-manager--read-contents)))
+                         (leaf-manager--read-contents file-text)))
              (pkgs (delete-dups (if (called-interactively-p 'any)
                                     (leaf-manager--read-packages contents)
                                   (copy-sequence pkgs))))
@@ -571,6 +583,7 @@ With FORCE, overwrite an existing file without confirmation."
           (leaf-manager-edit-mode)
           (setq-local leaf-manager-file file)
           (setq-local leaf-manager--edit-contents contents)
+          (setq-local leaf-manager--edit-file-text file-text)
           (setq-local leaf-manager--edit-file-time file-time)
           (insert (leaf-manager--create-edit-buffer-header `((pkgs . ,pkgs)
                                                              (existpkgs . ,existpkgs)

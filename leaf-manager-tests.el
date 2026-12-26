@@ -29,22 +29,6 @@
 (require 'ert)
 (require 'leaf-manager)
 
-(defmacro cort-deftest-with-equal (name form)
-  "Return `cort-deftest' compare by `equal' for NAME, FORM.
-
-Example:
-  (p (cort-deftest-with-equal leaf/disabled
-       '((asdf asdf-fn)
-         (uiop uiop-fn))))
-   => (cort-deftest leaf/disabled
-        '((:equal 'asdf asdf-fn)
-          (:equal 'uiop uiop-fn)))"
-  (declare (indent 1))
-  `(cort-deftest ,name
-     ',(mapcar (lambda (elm)
-                 `(:equal ,(cadr elm) ,(car elm)))
-               (cadr form))))
-
 
 ;;; test definitions
 
@@ -145,6 +129,26 @@ Example:
      (list "Init file changed on disk; reopen the edit buffer to reload it"
            '((message "External change"))
            t))))
+
+(ert-deftest leaf-manager/reject-stale-edit-with-same-time ()
+  (leaf-manager-test--with-init "(setq a 1)"
+    (save-window-excursion
+      (leaf-manager nil)
+      (with-current-buffer leaf-manager-buffer
+        (goto-char (point-max))
+        (insert "\n;; Unsaved edit")
+        (let ((edit (buffer-string))
+              (file leaf-manager-file))
+          (with-temp-file file (insert "(setq a 2)"))
+          (set-file-times file leaf-manager--edit-file-time)
+          (should (equal (leaf-manager--file-time file) leaf-manager--edit-file-time))
+          (cl-letf (((symbol-function 'yes-or-no-p) (lambda (_) t)))
+            (should-error (leaf-manager-edit-commit) :type 'user-error))
+          (should (eq leaf-manager-buffer (current-buffer)))
+          (should (equal edit (buffer-string)))
+          (with-temp-buffer
+            (insert-file-contents file)
+            (should (equal "(setq a 2)" (buffer-string)))))))))
 
 ;; Bind the link name as the managed file while editing its target externally.
 (cort-deftest leaf-manager/reject-stale-symlinked-edit
@@ -425,8 +429,6 @@ Example:
            (leaf-manager--read-packages (leaf-manager--read-contents)))))
      '(existing))))
 
-
-;; (provide 'leaf-manager-test)
 
 ;; Local Variables:
 ;; indent-tabs-mode: nil
